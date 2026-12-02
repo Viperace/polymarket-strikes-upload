@@ -79,6 +79,7 @@ jobs:
           STRIKES_DIR: ${{ github.workspace }}/data
           CREATE_BACKUP: "0"
           ASSET_MODE: ${{ inputs.asset_mode || 'both' }}
+          CLOSED_STRIKE_DAY: ${{ steps.closed_day.outputs.date }}
         run: |
           jupyter nbconvert --to notebook --execute \
             --ExecutePreprocessor.timeout=12000 \
