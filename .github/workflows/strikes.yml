@@ -1,9 +1,12 @@
 name: Backfill 5m strikes
 
-# Daily at 01:00 UTC (09:00 Singapore). Also runnable from the Actions tab.
+# UTC schedule. Singapore times are 09:17, 12:37 and 15:11.
+# The later runs exit early once both closed-day masters are complete.
 on:
   schedule:
-    - cron: "0 1 * * *"
+    - cron: "17 1 * * *"
+    - cron: "37 4 * * *"
+    - cron: "11 7 * * *"
   workflow_dispatch:
     inputs:
       asset_mode:
@@ -58,7 +61,20 @@ jobs:
       - name: Load current CSVs (S3, else repo seed)
         run: bash scripts/load_inputs.sh
 
+      - name: Check the last closed UTC day
+        id: closed_day
+        env:
+          ASSET_MODE: ${{ inputs.asset_mode || 'both' }}
+        run: |
+          closed_day="$(date -u -d yesterday +%F)"
+          echo "date=$closed_day" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == schedule && "$USE_S3" == true ]] &&
+            python scripts/check_closed_strike_day.py data --date "$closed_day" --asset-mode "$ASSET_MODE"; then
+            echo 'complete=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run notebook
+        if: steps.closed_day.outputs.complete != 'true'
         env:
           STRIKES_DIR: ${{ github.workspace }}/data
           CREATE_BACKUP: "0"
@@ -69,8 +85,15 @@ jobs:
             --output "$RUNNER_TEMP/executed.ipynb" \
             crawl_5m_strike_chainlink_twap60_indicator.ipynb
 
+      - name: Verify closed-day strike coverage before upload
+        if: env.USE_S3 == 'true' && steps.closed_day.outputs.complete != 'true'
+        env:
+          CLOSED_DAY: ${{ steps.closed_day.outputs.date }}
+          ASSET_MODE: ${{ inputs.asset_mode || 'both' }}
+        run: python scripts/check_closed_strike_day.py data --date "$CLOSED_DAY" --asset-mode "$ASSET_MODE"
+
       - name: Upload CSVs to S3
-        if: env.USE_S3 == 'true'
+        if: env.USE_S3 == 'true' && steps.closed_day.outputs.complete != 'true'
         run: bash scripts/upload_outputs.sh
 
       - name: Run summary
